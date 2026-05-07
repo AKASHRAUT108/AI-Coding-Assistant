@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+.venv
+.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+*.pid
+*.seed
+*.pid.lock
+
+# Server
+server.log
+nohup.out
+
+# Database
+*.db
+*.sqlite
+
+# Docker
+*.pid

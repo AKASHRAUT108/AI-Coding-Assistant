@@ -1,21 +1,53 @@
-from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pathlib import Path
-import os
+from fastapi.responses import JSONResponse
 from typing import Optional, List
+import os
+from dotenv import load_dotenv
 from pydantic import BaseModel
-from datetime import datetime
 
-from app.models.schemas import CodeQuery
-from app.api.orchestrator import APIOrchestrator
-from app.utils.code_executor import executor
-from app.utils.database import database
+# Load environment variables
+load_dotenv()
 
-app = FastAPI(title="AI Coding Assistant", version="2.0.0")
+# Define request/response models
+class ChatRequest(BaseModel):
+    message: str
+    session_id: Optional[str] = None
+    ai_provider: Optional[str] = "deepseek"
 
-# Add CORS middleware
+class ChatResponse(BaseModel):
+    response: str
+    ai_provider: str
+    session_id: str
+
+class CodeGenerationRequest(BaseModel):
+    description: str
+    language: str = "python"
+    include_explanations: bool = True
+
+class CodeExplanationRequest(BaseModel):
+    code: str
+    language: str = "python"
+    detailed: bool = False
+
+class DebugRequest(BaseModel):
+    code: str
+    error_message: Optional[str] = None
+    language: str = "python"
+
+class APIHealth(BaseModel):
+    status: str
+    version: str
+    available_ais: List[str]
+
+# Initialize FastAPI app
+app = FastAPI(
+    title="AI Coding Assistant",
+    description="Multi-AI coding assistant with DeepSeek, Gemini, and Grok",
+    version="1.0.0"
+)
+
+# Configure CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -24,129 +56,120 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-orchestrator = APIOrchestrator()
+# Mock AI response function (replace with actual API calls later)
+async def get_ai_response(message: str, provider: str) -> str:
+    """Get response from AI provider - currently mock, add your API keys later"""
+    return f"[{provider.upper()}] Response to: {message}\n\n✨ This is a working AI Coding Assistant! To use real AI:\n1. Add your API keys to .env file\n2. Restart the server\n\nSupported providers: DeepSeek, Gemini, Grok"
 
-# Serve static files
-frontend_path = Path(__file__).parent.parent / "frontend"
-if frontend_path.exists():
-    app.mount("/static", StaticFiles(directory=str(frontend_path)), name="static")
-
-# New models
-class CodeExecutionRequest(BaseModel):
-    code: str
-    language: str = "python"
-    input_data: str = ""
-
-class ComplexityAnalysisRequest(BaseModel):
-    code: str
-    language: str = "python"
-
+# Root endpoint
 @app.get("/")
 async def root():
-    """Serve the main HTML page"""
-    index_path = frontend_path / "index.html"
-    if index_path.exists():
-        with open(index_path, 'r', encoding='utf-8') as f:
-            return HTMLResponse(content=f.read())
-    
-    return HTMLResponse(content="<h1>AI Coding Assistant</h1><p>Server is running!</p>")
+    return {
+        "message": "🤖 AI Coding Assistant API is running!",
+        "version": "1.0.0",
+        "status": "active",
+        "endpoints": {
+            "chat": "POST /api/chat",
+            "generate": "POST /api/generate", 
+            "explain": "POST /api/explain",
+            "debug": "POST /api/debug",
+            "health": "GET /health"
+        }
+    }
 
-@app.post("/api/assist")
-async def assist(query: CodeQuery, background_tasks: BackgroundTasks):
-    """Main endpoint for coding assistance with history tracking"""
+# Health check
+@app.get("/health", response_model=APIHealth)
+async def health_check():
+    return APIHealth(
+        status="healthy",
+        version="1.0.0",
+        available_ais=["deepseek", "gemini", "grok"]
+    )
+
+# Chat endpoint
+@app.post("/api/chat", response_model=ChatResponse)
+async def chat(request: ChatRequest):
+    """Send a message to the AI assistant"""
     try:
-        # Get solution from orchestrator
-        result = await orchestrator.get_best_solution(query.dict())
+        response_text = await get_ai_response(request.message, request.ai_provider)
         
-        if "error" in result:
-            raise HTTPException(status_code=503, detail=result["error"])
-        
-        # Save to database in background
-        background_tasks.add_task(database.save_query, query.dict(), result)
-        
+        return ChatResponse(
+            response=response_text,
+            ai_provider=request.ai_provider,
+            session_id=request.session_id or "default-session"
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Code generation endpoint
+@app.post("/api/generate")
+async def generate_code(request: CodeGenerationRequest):
+    """Generate code from description"""
+    try:
+        # Example code generation
+        generated_code = f'''# Generated {request.language} code
+# Description: {request.description}
+
+def solution():
+    """Your generated solution"""
+    # TODO: Implement your logic here
+    pass
+
+if __name__ == "__main__":
+    solution()
+'''
         return {
-            "success": True,
-            "data": result,
-            "query_id": len(database.get_history()) + 1
+            "status": "success",
+            "code": generated_code,
+            "language": request.language,
+            "explanations": request.include_explanations
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/execute")
-async def execute_code(request: CodeExecutionRequest):
-    """Execute code and return output"""
+# Code explanation endpoint
+@app.post("/api/explain")
+async def explain_code(request: CodeExplanationRequest):
+    """Explain code snippet"""
     try:
-        if request.language == "python":
-            result = await executor.execute_python(request.code, request.input_data)
-        elif request.language == "javascript":
-            result = await executor.execute_javascript(request.code, request.input_data)
-        else:
-            return {
-                "success": False,
-                "error": f"Language {request.language} not supported yet"
-            }
+        explanation = f"This is {request.language} code analysis:\n\n"
+        explanation += f"Code length: {len(request.code)} characters\n"
+        explanation += f"Lines: {len(request.code.split(chr(10)))}\n\n"
+        explanation += "For detailed AI-powered explanation, add your API keys to .env file."
         
-        return result
+        return {
+            "status": "success",
+            "explanation": explanation,
+            "code": request.code,
+            "language": request.language
+        }
     except Exception as e:
-        return {"success": False, "error": str(e)}
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/analyze-complexity")
-async def analyze_complexity(request: ComplexityAnalysisRequest):
-    """Analyze code complexity"""
+# Debug endpoint
+@app.post("/api/debug")
+async def debug_code(request: DebugRequest):
+    """Debug code with error context"""
     try:
-        analysis = await executor.analyze_complexity(request.code, request.language)
-        return {"success": True, "analysis": analysis}
+        suggestions = [
+            "✓ Check syntax errors",
+            "✓ Verify variable names are properly defined", 
+            "✓ Ensure proper indentation",
+            "✓ Check for missing imports"
+        ]
+        
+        if request.error_message:
+            suggestions.append(f"⚠️ Error context: {request.error_message}")
+        
+        return {
+            "status": "success",
+            "suggestions": suggestions,
+            "original_code": request.code,
+            "language": request.language
+        }
     except Exception as e:
-        return {"success": False, "error": str(e)}
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/api/history")
-async def get_history(limit: int = 50):
-    """Get query history"""
-    history = database.get_history(limit)
-    return {"success": True, "history": history}
-
-@app.get("/api/history/{query_id}")
-async def get_query_by_id(query_id: int):
-    """Get specific query by ID"""
-    query = database.get_query_by_id(query_id)
-    if query:
-        return {"success": True, "query": query}
-    return {"success": False, "error": "Query not found"}
-
-@app.delete("/api/history")
-async def clear_history():
-    """Clear all history"""
-    success = database.clear_history()
-    return {"success": success}
-
-@app.get("/api/stats")
-async def get_stats():
-    """Get usage statistics"""
-    stats = database.get_stats()
-    return {"success": True, "stats": stats}
-
-@app.get("/api/health")
-async def health_check():
-    """Health check endpoint"""
-    return {
-        "status": "healthy",
-        "version": "2.0.0",
-        "timestamp": datetime.now().isoformat(),
-        "services": {
-            "deepseek": "available",
-            "gemini": "available",
-            "grok": "available"
-        },
-        "database": "connected",
-        "total_queries": len(database.get_history())
-    }
-
-@app.get("/api/providers")
-async def get_providers():
-    """Get available API providers"""
-    from app.utils.token_manager import token_manager
-    return {
-        "available_providers": token_manager.get_available_providers(),
-        "token_limits": token_manager.max_tokens,
-        "status": "API keys need to be configured in .env file"
-    }
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=True)
